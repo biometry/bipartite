@@ -561,13 +561,21 @@ str(webs2array(otto, vazquec))
 testfun <- function(x) webs2array(x)
 str(testfun(otto)) # caused an error in the pre-2.18 version, which used only the ellipsis (...), not x.
 
-
-
 ## now we can compute distance between two webs:
 vegdist(t(cbind(as.vector(allin1[,,2]), as.vector(allin1[,,3]))), method="jacc")
 webinput <- substitute(list(Safariland, vazquenc, vazquec))
 as.character(webinput)
 
+# (hidden) WEIGHTEDMODULARITY2
+web <- matrix(c(0,0,1,1,
+                0,0,1,1,
+                1,1,0,0,
+                1,1,0,0), 4, byrow = TRUE)
+B <- web - outer(rowSums(web), colSums(web)) / sum(web)
+red  <- c(1, 1, 2, 2)  # rows 1-2 with columns 3-4 = module 1
+blue <- c(2, 2, 1, 1)  # columns 1-2 with rows 3-4 = module 2
+bipartite:::WEIGHTEDMODULARITY2(B, sum(web), red, blue)
+# old: returns -0.5; the true Barber modularity of this partition is 0.5
 
 # wine
 

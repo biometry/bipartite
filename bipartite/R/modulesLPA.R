@@ -100,24 +100,35 @@ TRACE <- function(MATRIX) { return(sum(diag(MATRIX))) }
 
 ###############################################
 
-WEIGHTEDMODULARITY2 <- function(BMatrix,Matsum,redlabels,bluelabels) {
-  #see equation 9
-  UNIred = unique(redlabels)
+WEIGHTEDMODULARITY2 <- function(BMatrix, Matsum, redlabels, bluelabels) {
+  # see equation 9
+  # The essential change is that "both indicator matrices use the same labels in the 
+  # same order". Use their union, not separately sorted label sets: some labels might 
+  # occur on only one side. (ChatGPT comment)
+  
+  # CHANGED: use one shared label set for both indicator matrices.
+  # Exclude NA because Stage One initially has unassigned blue labels.
+  UNIred = unique(c(redlabels[!is.na(redlabels)],
+                    bluelabels[!is.na(bluelabels)]))
   Lred = length(UNIred)
-  UNIblu = unique(bluelabels)
+
+  UNIblu = UNIred
   Lblu = length(UNIblu)
-  LABELMAT1 = matrix(0,Lred,length(redlabels))
-  LABELMAT2 = matrix(0,length(bluelabels),Lblu)
   
-  for(aa in 1:length(redlabels))
-    LABELMAT1[which(UNIred == redlabels[aa]),aa] = 1
+  LABELMAT1 = matrix(0, Lred, length(redlabels))
+  LABELMAT2 = matrix(0, length(bluelabels), Lblu)
   
-  for(aa in 1:length(bluelabels))
-    LABELMAT2[aa,which(UNIblu == bluelabels[aa])] = 1
+  for (aa in 1:length(redlabels)) {
+    LABELMAT1[which(UNIred == redlabels[aa]), aa] = 1
+  }
   
-  return(TRACE(LABELMAT1 %*% BMatrix %*% LABELMAT2)/Matsum)
+  for (aa in 1:length(bluelabels)) {
+    LABELMAT2[aa, which(UNIblu == bluelabels[aa])] = 1
+  }
   
+  return(TRACE(LABELMAT1 %*% BMatrix %*% LABELMAT2) / Matsum)
 }
+
 
 ###############################################
 
@@ -131,6 +142,16 @@ DIVISION <- function(redlabels,bluelabels) {
 ###############################################
 
 StageTwo_LPAwbdash <- function(row_marginals,col_marginals,MATRIX,BMatrix,Matsum,redlabels,bluelabels, Qb_now) {
+  # Two additions marked `CHANGED`:
+  #  1. Recalculate the starting modularity from the supplied labels.
+  #  2. Update `Qb_now` immediately after accepting a merge.
+  # ChatGPT
+  
+  
+  # CHANGED: ensure the starting score matches the current partition.
+  Qb_now = WEIGHTEDMODULARITY2(
+    BMatrix, Matsum, redlabels, bluelabels
+  )
   
   divisionsFound = DIVISION(redlabels,bluelabels)
   NUMdiv = length(divisionsFound)
@@ -147,7 +168,7 @@ StageTwo_LPAwbdash <- function(row_marginals,col_marginals,MATRIX,BMatrix,Matsum
           CHECK_BLUE[which(bluelabels==Mod1)] = divisionsFound[div2check]
           
           
-          QQ = WEIGHTEDMODULARITY2(BMatrix,Matsum,CHECK_RED,CHECK_BLUE)			
+          QQ = WEIGHTEDMODULARITY2(BMatrix, Matsum, CHECK_RED, CHECK_BLUE)			
           if(QQ > Qb_now) { #If a division will improve modularity - find the best way to do this
             FoundBetter = 0
             for(aa in 1:NUMdiv) {
@@ -169,6 +190,10 @@ StageTwo_LPAwbdash <- function(row_marginals,col_marginals,MATRIX,BMatrix,Matsum
             if(FoundBetter == 0) { #If no better configuration found - JOIN.
               redlabels = CHECK_RED
               bluelabels = CHECK_BLUE
+              
+              # CHANGED: subsequent merges must improve this score.
+              Qb_now = QQ
+              
               CombinedDivisionsThisTime = CombinedDivisionsThisTime + 1
             }
           }
@@ -244,6 +269,15 @@ StageOne_LPAwbdash <- function(row_marginals,col_marginals,MATRIX,BMatrix,Matsum
 ###############################################
 
 LOCALMAXIMISATION <-  function(row_marginals,col_marginals,MATRIX,BMatrix,Matsum,redlabels,bluelabels,TotalRedDegrees,TotalBlueDegrees) {
+  # Correction in `LOCALMAXIMISATION()`; this matters because Stage Two calls Stage One, 
+  # which calls `LOCALMAXIMISATION()`.
+  # When a local-optimization pass fails to improve modularity, the existing code 
+  # restores the previous labels but "does not restore their score". The returned 
+  # labels and `Qb_now` can therefore disagree.
+  # In its existing rollback block, added the indicated line "changed"
+  # ChatGPT
+  
+  
   
   #Find score for current partition
   QbAfter = WEIGHTEDMODULARITY2(BMatrix,Matsum,redlabels,bluelabels)
@@ -251,7 +285,7 @@ LOCALMAXIMISATION <-  function(row_marginals,col_marginals,MATRIX,BMatrix,Matsum
   if(is.na(QbAfter)) { QbAfter = -999 }
   
   IterateFlag = 1
-  while(IterateFlag == 1) {
+  while (IterateFlag == 1) {
     #Save old information
     QbBefore = QbAfter
     old_redlabels = redlabels
@@ -262,13 +296,13 @@ LOCALMAXIMISATION <-  function(row_marginals,col_marginals,MATRIX,BMatrix,Matsum
     #Update Blue Nodes using red node information (see equation 10)
     bluelabelchoices = unique(redlabels)
     
-    for(bb in 1:length(bluelabels)) {
-      if(is.na(bluelabels[bb]) == FALSE) {
+    for (bb in 1:length(bluelabels)) {
+      if (is.na(bluelabels[bb]) == FALSE) {
         TotalBlueDegrees[bluelabels[bb]] = TotalBlueDegrees[bluelabels[bb]] - col_marginals[bb] 
       }
       changebluelabeltest = rep(NA,length(bluelabelchoices))
       
-      for(ww in 1:length(bluelabelchoices)) {
+      for (ww in 1:length(bluelabelchoices)) {
         changebluelabeltest[ww] = sum( (redlabels == bluelabelchoices[ww]) * MATRIX[,bb])  -  col_marginals[bb]*TotalRedDegrees[bluelabelchoices[ww]]/Matsum 
       }
       
@@ -289,11 +323,11 @@ LOCALMAXIMISATION <-  function(row_marginals,col_marginals,MATRIX,BMatrix,Matsum
     redlabelchoices = unique(bluelabels)
     
     
-    for(aa in 1:length(redlabels)) {
+    for (aa in 1:length(redlabels)) {
       TotalRedDegrees[redlabels[aa]] = TotalRedDegrees[redlabels[aa]] - row_marginals[aa]
       changeredlabeltest = rep(NA,length(redlabelchoices))
       
-      for(ww in 1:length(redlabelchoices)) {
+      for (ww in 1:length(redlabelchoices)) {
         changeredlabeltest[ww] = sum( (bluelabels == redlabelchoices[ww]) * MATRIX[aa,])  -  row_marginals[aa]*TotalBlueDegrees[redlabelchoices[ww]]/Matsum  
       }
       
@@ -302,7 +336,7 @@ LOCALMAXIMISATION <-  function(row_marginals,col_marginals,MATRIX,BMatrix,Matsum
       newlabelindex = labels[sample(1:length(labels),1)]
       redlabels[aa] = redlabelchoices[newlabelindex[1]]
       
-      if(redlabels[aa] > length(TotalRedDegrees)) {
+      if (redlabels[aa] > length(TotalRedDegrees)) {
         TotalRedDegrees[redlabels[aa]] = 0
       }
       TotalRedDegrees[redlabels[aa]] = TotalRedDegrees[redlabels[aa]] + row_marginals[aa]
@@ -315,14 +349,15 @@ LOCALMAXIMISATION <-  function(row_marginals,col_marginals,MATRIX,BMatrix,Matsum
     #If this modularity is not as good as previous stop iterating and
     #use that previous best information
     
-    if(QbAfter <= QbBefore) {
+    if (QbAfter <= QbBefore) {
       redlabels = old_redlabels
       bluelabels = old_bluelabels
       TotalRedDegrees = old_TRD
       TotalBlueDegrees = old_TBD
+      QbAfter = QbBefore  # ADDED: restore the score with the labels.
       IterateFlag = 0
     }
-    
+
   }
   
   Qb_now = QbAfter
